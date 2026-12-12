@@ -9,6 +9,10 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <InternalsVisibleTo Include="AlmostServiceBus.Aspire.Tests" />
+  </ItemGroup>
+
+  <ItemGroup>
     <PackageReference Include="Aspire.Hosting" Version="13.6.5" />
     <!-- Build the Host project before this one, but don't reference its assembly -->
     <ProjectReference Include="..\AlmostServiceBus.Host\AlmostServiceBus.Host.csproj"

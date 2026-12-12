@@ -103,4 +103,53 @@ public class TcpMultiplexerTests : IAsyncDisposable
         }
     }
 
+    [Fact]
+    public void StartAsync_throws_synchronously_when_port_is_already_in_use()
+    {
+        using var holder = new TcpListener(IPAddress.Loopback, 0);
+        holder.Start();
+        var heldPort = ((IPEndPoint)holder.LocalEndpoint).Port;
+
+        var multiplexer = new TcpMultiplexer(heldPort, GetFreePort(), GetFreePort(), IPAddress.Loopback);
+
+        var ex = Assert.Throws<SocketException>(() => { _ = multiplexer.StartAsync(_cts.Token); });
+        Assert.Equal(SocketError.AddressAlreadyInUse, ex.SocketErrorCode);
+    }
+
+    [Fact]
+    public async Task StartAsync_is_listening_when_it_returns()
+    {
+        var publicPort = GetFreePort();
+        var multiplexer = new TcpMultiplexer(publicPort, GetFreePort(), GetFreePort(), IPAddress.Loopback);
+
+        var acceptLoop = multiplexer.StartAsync(_cts.Token);
+
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, publicPort);
+        Assert.False(acceptLoop.IsCompleted);
+
+        await _cts.CancelAsync();
+        await acceptLoop.WaitAsync(TimeSpan.FromSeconds(5));
+    }
+
+    [Fact]
+    public async Task Bind_reserves_the_port_and_StartAsync_then_serves_it()
+    {
+        var publicPort = GetFreePort();
+        var multiplexer = new TcpMultiplexer(publicPort, GetFreePort(), GetFreePort(), IPAddress.Loopback);
+
+        multiplexer.Bind();
+
+        var other = new TcpListener(IPAddress.Loopback, publicPort);
+        var ex = Assert.Throws<SocketException>(() => other.Start());
+        Assert.Equal(SocketError.AddressAlreadyInUse, ex.SocketErrorCode);
+
+        var acceptLoop = multiplexer.StartAsync(_cts.Token);
+        using var client = new TcpClient();
+        await client.ConnectAsync(IPAddress.Loopback, publicPort);
+        Assert.False(acceptLoop.IsCompleted);
+
+        await _cts.CancelAsync();
+        await acceptLoop.WaitAsync(TimeSpan.FromSeconds(5));
+    }
 }

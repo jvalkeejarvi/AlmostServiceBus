@@ -55,6 +55,32 @@ var connStr = $"Endpoint=sb://{publicHost}:{publicPort};SharedAccessKeyName=Root
 var internalHttpPort = EmulatorInfrastructure.GetFreePort();
 var internalAmqpPort = EmulatorInfrastructure.GetFreePort();
 
+// ── Public ports: bind first, so a taken port exits before anything else starts ──
+var multiplexer = new TcpMultiplexer(publicPort, internalAmqpPort, internalHttpPort, bindAddress);
+try
+{
+    multiplexer.Bind();
+}
+catch (System.Net.Sockets.SocketException ex)
+{
+    Console.Error.WriteLine($"AlmostServiceBus: cannot listen on {bindAddress}:{publicPort} (AMQP): {ex.Message}. Is another emulator or broker already using the port?");
+    return 1;
+}
+
+// Admin HTTP on fixed port 5300 (MS emulator compat). Only one emulator per machine can own it,
+// so a taken 5300 is a warning, not fatal.
+var mgmtMultiplexer = new TcpMultiplexer(mgmtApiPort, internalAmqpPort, internalHttpPort, bindAddress);
+var mgmtPortBound = true;
+try
+{
+    mgmtMultiplexer.Bind();
+}
+catch (System.Net.Sockets.SocketException ex)
+{
+    mgmtPortBound = false;
+    Console.Error.WriteLine($"AlmostServiceBus: warning: cannot listen on {bindAddress}:{mgmtApiPort} (HTTP admin): {ex.Message}. Admin clients using UseDevelopmentEmulator=true will reach whatever owns that port instead of this emulator.");
+}
+
 var eventBus = new MessageEventBus();
 var registry = new NamespaceRegistry(eventBus);
 
@@ -143,13 +169,9 @@ amqpServer.Start();
 // ── Connection multiplexers (plaintext — clients use UseDevelopmentEmulator=true) ──
 
 var multiplexerCts = new CancellationTokenSource();
-
-var multiplexer = new TcpMultiplexer(publicPort, internalAmqpPort, internalHttpPort, bindAddress);
 _ = multiplexer.StartAsync(multiplexerCts.Token);
-
-// Microsoft emulator compatibility: admin HTTP on port 5300 (mgmtApiPort declared above)
-var mgmtMultiplexer = new TcpMultiplexer(mgmtApiPort, internalAmqpPort, internalHttpPort, bindAddress);
-_ = mgmtMultiplexer.StartAsync(multiplexerCts.Token);
+if (mgmtPortBound)
+    _ = mgmtMultiplexer.StartAsync(multiplexerCts.Token);
 
 // ── Startup banner ──
 
@@ -206,8 +228,15 @@ Console.WriteLine($"  {bold}Service Bus admin{reset} {dim}— entity management{
 Console.WriteLine();
 
 // Plaintext (HTTP) — the default admin endpoint, best for .NET.
-Console.WriteLine($"  {green}●{reset} {bold}HTTP{reset}  {dim}plaintext, no cert — recommended for .NET{reset}");
-PrintConnStringBox("HTTP admin", mgmtApiPort);
+if (mgmtPortBound)
+{
+    Console.WriteLine($"  {green}●{reset} {bold}HTTP{reset}  {dim}plaintext, no cert — recommended for .NET{reset}");
+    PrintConnStringBox("HTTP admin", mgmtApiPort);
+}
+else
+{
+    Console.WriteLine($"  {yellow}●{reset} {bold}HTTP{reset}  {yellow}unavailable — port {mgmtApiPort} is in use by another process{reset}");
+}
 
 if (tlsBundle is not null)
 {
@@ -261,3 +290,4 @@ await Task.WhenAll(
     mgmtApp.StopAsync(timeout.Token),
     dashApp.StopAsync(timeout.Token)
 );
+return 0;

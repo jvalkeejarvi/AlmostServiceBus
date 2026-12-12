@@ -47,11 +47,34 @@ public class TcpMultiplexer
         _httpPort = httpPort;
     }
 
-    public async Task StartAsync(CancellationToken ct)
+    private TcpListener? _listener;
+
+    /// <summary>
+    /// Binds the listen port without accepting connections yet; throws <see cref="SocketException"/>
+    /// if the port is in use. Connections wait in the backlog until <see cref="StartAsync"/>.
+    /// </summary>
+    public void Bind()
     {
+        if (_listener is not null)
+            return;
+
         var listener = new TcpListener(_listenAddress, _listenPort);
         listener.Start(512);
+        _listener = listener;
+    }
 
+    /// <summary>
+    /// Binds (unless <see cref="Bind"/> already did) and returns the accept loop. Binding happens
+    /// synchronously, so a port in use throws here instead of faulting the returned task.
+    /// </summary>
+    public Task StartAsync(CancellationToken ct)
+    {
+        Bind();
+        return AcceptLoopAsync(_listener!, ct);
+    }
+
+    private async Task AcceptLoopAsync(TcpListener listener, CancellationToken ct)
+    {
         using var reg = ct.Register(() => listener.Stop());
 
         try
